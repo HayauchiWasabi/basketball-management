@@ -14,25 +14,23 @@ function getRandomInt(min, max) {
 /**
  * ランダムな選手を生成
  */
-export function generateRandomPlayer() {
+export function generateRandomPlayer(forcedPosition = null) {
     const firstName = FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)];
     const lastName = LAST_NAMES[Math.floor(Math.random() * LAST_NAMES.length)];
 
-    // ポジションに応じた身長のベース設定 (PG: 185, SG: 195, SF: 200, PF: 205, C: 212)
-    const posRand = Math.random();
+    const positions = ['PG', 'SG', 'SF', 'PF', 'C'];
+    const position = forcedPosition || positions[Math.floor(Math.random() * positions.length)];
+
+    // ポジションに応じた身長
     let baseHeight = 180;
-    if (posRand < 0.2) baseHeight = 185; // PG
-    else if (posRand < 0.4) baseHeight = 195; // SG
-    else if (posRand < 0.6) baseHeight = 200; // SF
-    else if (posRand < 0.8) baseHeight = 205; // PF
-    else baseHeight = 212; // C
+    if (position === 'PG') baseHeight = 188;
+    else if (position === 'SG') baseHeight = 196;
+    else if (position === 'SF') baseHeight = 201;
+    else if (position === 'PF') baseHeight = 206;
+    else if (position === 'C') baseHeight = 213;
 
     const height = baseHeight + getRandomInt(-5, 5);
-    const potential = getRandomInt(60, 95);
-
-    // 身長による属性ボーナス/ペナルティ
-    // 高い：inside, reboundにプラス、speed, dribbleにマイナス
-    const heightBonus = (height - 195) / 10; // 195cmを基準
+    const heightBonus = (height - 195) / 10;
 
     const attributes = {
         speed: Math.max(30, Math.min(99, getRandomInt(50, 90) - heightBonus * 10)),
@@ -48,12 +46,29 @@ export function generateRandomPlayer() {
         height: height
     };
 
-    return new Player({
+    // ポジション別の属性強化
+    if (position === 'PG') { attributes.pass += 10; attributes.dribble += 10; attributes.speed += 5; }
+    if (position === 'SG') { attributes.threePoint += 10; attributes.middle += 5; }
+    if (position === 'C') { attributes.inside += 10; attributes.rebound += 10; attributes.defense += 5; }
+
+    Object.keys(attributes).forEach(key => {
+        if (key !== 'height') attributes[key] = Math.max(30, Math.min(99, attributes[key]));
+    });
+
+    const player = new Player({
         name: `${firstName} ${lastName}`,
         age: getRandomInt(19, 35),
         attributes,
-        potential
+        position,
+        potential: 0 // 仮
     });
+
+    // Potentialは現在のOverallより高く設定 (若いほど伸びしろがある)
+    const currentOverall = player.getOverall();
+    player.potential = currentOverall + getRandomInt(2, 12) + Math.max(0, 25 - player.age);
+    player.potential = Math.min(99, Math.max(player.potential, currentOverall));
+
+    return player;
 }
 
 /**
@@ -71,7 +86,13 @@ export function generateLeague() {
         usedCityNames.add(cityName);
 
         const roster = [];
-        for (let j = 0; j < 15; j++) {
+        // 最低限各ポジションを生成
+        roster.push(generateRandomPlayer('PG'));
+        roster.push(generateRandomPlayer('SG'));
+        roster.push(generateRandomPlayer('SF'));
+        roster.push(generateRandomPlayer('PF'));
+        roster.push(generateRandomPlayer('C'));
+        for (let j = 0; j < 10; j++) {
             roster.push(generateRandomPlayer());
         }
 

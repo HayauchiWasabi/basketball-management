@@ -1,17 +1,30 @@
+import { Player, Team } from '../data/models.js';
 import { generateLeague } from '../data/generator.js';
+import { MatchSim } from '../engine/matchSim.js';
 
 const STORAGE_KEY = 'basketball_gm_save';
 
 class GameStore {
     constructor() {
-        this.state = this.load() || this.initialState();
+        this.state = this.load();
+        if (!this.state) {
+            this.state = this.initialState();
+            this.save();
+        } else {
+            // オブジェクトを再生成してメソッドを復旧 (Hydration)
+            this.hydrate();
+        }
     }
 
     initialState() {
         const teams = generateLeague();
+        const userTeam = teams[0];
+        // ユーザーチームの選手は最初からスカウト済み
+        userTeam.roster.forEach(p => p.scouted = true);
+
         return {
             teams,
-            userTeamId: teams[0].id, // 最初は最初のチームをユーザーチームとする
+            userTeamId: userTeam.id,
             currentDate: { year: 2026, month: 10, day: 25 },
             season: 1,
             schedule: this.generateSchedule(teams),
@@ -19,6 +32,16 @@ class GameStore {
             lastMatchResult: null,
             currentScheduleIndex: 0
         };
+    }
+
+    hydrate() {
+        this.state.teams = this.state.teams.map(tData => {
+            const team = new Team(tData);
+            team.wins = tData.wins;
+            team.losses = tData.losses;
+            team.roster = tData.roster.map(pData => new Player(pData));
+            return team;
+        });
     }
 
     /**
@@ -73,30 +96,32 @@ class GameStore {
         const userMatch = this.getNextUserMatch();
         if (!userMatch) return;
 
-        // ユーザーの試合と同じ「ラウンド」にある未消化の試合をいくつか消化する
-        // 簡易的に、未消化の試合を上から15試合（15カード分）消化
-        let processed = 0;
-        for (let i = 0; i < this.state.schedule.length && processed < 15; i++) {
+        // ユーザーの試合のインデックスを取得
+        const userMatchIndex = this.state.schedule.indexOf(userMatch);
+
+        // ユーザーの試合より前にある未消化の試合をすべて消化する
+        // これにより、全チームの試合数が揃う
+        for (let i = 0; i < userMatchIndex; i++) {
             const match = this.state.schedule[i];
-            if (!match.played && match.home !== this.state.userTeamId && match.away !== this.state.userTeamId) {
+            if (!match.played) {
                 this.simulateMatch(match);
-                processed++;
             }
         }
     }
 
+    runUserMatch(match) {
+        const result = this.simulateMatch(match);
+        return result;
+    }
+
     simulateMatch(match) {
-        const home = this.state.teams.find(t => t.id === match.home);
-        const away = this.state.teams.find(t => t.id === match.away);
+        const home = this.getTeamById(match.home);
+        const away = this.getTeamById(match.away);
 
-        // MatchSimを使わずに簡易シミュレーション（高速化のため）
-        const homePower = home.roster.reduce((sum, p) => sum + p.attributes.inside + p.attributes.threePoint, 0);
-        const awayPower = away.roster.reduce((sum, p) => sum + p.attributes.inside + p.attributes.threePoint, 0);
+        const sim = new MatchSim(home, away);
+        const result = sim.simulate();
 
-        const homeScore = Math.floor(Math.random() * 40) + 80 + (homePower > awayPower ? 5 : 0);
-        const awayScore = Math.floor(Math.random() * 40) + 80 + (awayPower > homePower ? 5 : 0);
-
-        if (homeScore > awayScore) {
+        if (result.scores.home > result.scores.away) {
             home.wins++;
             away.losses++;
         } else {
@@ -104,8 +129,14 @@ class GameStore {
             home.losses++;
         }
 
+        // 出場選手の試合数カウント
+        home.roster.forEach(p => p.stats.gamesPlayed++);
+        away.roster.forEach(p => p.stats.gamesPlayed++);
+
         match.played = true;
-        match.result = { homeScore, awayScore };
+        match.result = result.scores;
+
+        return result;
     }
 
     /**
@@ -124,9 +155,9 @@ class GameStore {
         return this.state.teams.find(t => t.id === id);
     }
 
-    scoutPlayer(playerId) {
-        const userTeam = this.getUserTeam();
-        const player = userTeam.roster.find(p => p.id === playerId);
+    scoutPlayer(playerId, teamId) {
+        const team = this.getTeamById(teamId);
+        const player = team.roster.find(p => p.id === playerId);
         if (player) {
             player.scouted = true;
             this.save();
